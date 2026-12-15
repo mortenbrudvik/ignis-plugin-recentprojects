@@ -1,13 +1,13 @@
 {
   "id": "ignis.recentprojects",
-  "name": "Ignis.Plugin.RecentProjects",
-  "description": "Answers searches that start with 'proj'.",
+  "name": "Recent Projects",
+  "description": "Open folders and solutions you used recently in VS Code, Visual Studio and JetBrains IDEs. Type 'proj'.",
   "version": "1.0.0",
   "author": "Morten Brudvik",
   "protocolVersion": 1,
-  "minIgnisVersion": "2.1.0",
+  "minIgnisVersion": "2.2.0",
   "run": { "command": "Ignis.Plugin.RecentProjects.exe" },
   "keyword": "proj",
-  "permissions": [],
+  "permissions": ["launch"],
   "logLevel": "Info"
 }
