@@ -196,4 +196,29 @@ public sealed class JetBrainsSourceTests : IDisposable
 
         Read().Single().Launcher.ShouldBeNull();
     }
+
+    [Fact]
+    public void AnOutOfRangeTimestampDoesNotDropTheProduct()
+    {
+        var a = _box.Project("alpha");
+        var b = _box.Project("beta");
+        _box.File(Options("Rider2025.3", "recentSolutions.xml"), Xml("RiderRecentProjectsManager",
+            Entry(Slash(a), 99_999_999_999_999_999), Entry(Slash(b), 1_700_000_000_000)));
+
+        var rows = Read();
+
+        rows.Select(r => r.Name).Order().ShouldBe(["alpha", "beta"]);
+        rows.Single(r => r.Name == "beta").LastUsed.ShouldBe(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000));
+        _problems.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void TheDisplayNameIsTheRowsNameWhenThereIsOne()
+    {
+        var a = _box.Project("alpha");
+        _box.File(Options("Rider2025.3", "recentSolutions.xml"),
+            Xml("RiderRecentProjectsManager", Entry(Slash(a), 5, "displayName=\"My Nice App\"")));
+
+        Read().Single().Name.ShouldBe("My Nice App");
+    }
 }

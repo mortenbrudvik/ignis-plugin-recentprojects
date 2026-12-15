@@ -16,15 +16,22 @@ internal static class ProjectPaths
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || !uri.IsFile)
             return null;
 
+        // A host is a network share or WSL (\\wsl$, \\wsl.localhost): never checked, as that can wake WSL or wait for a share.
+        if (uri.Host.Length > 0)
+            return null;
+
         // The drive's colon may be written %3A, which Uri.LocalPath does not turn back into a drive.
         var path = Uri.UnescapeDataString(uri.AbsolutePath).Replace('/', '\\').TrimStart('\\');
-        return FromPath(uri.Host.Length > 0 ? @"\\" + uri.Host + "\\" + path : path);
+        return FromPath(path);
     }
 
     /// <summary>A plain path (JetBrains and Visual Studio write those, JetBrains with forward slashes).</summary>
     public static string? FromPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
+            return null;
+        // UNC paths (\\server\share, \\wsl$\..., \\?\...) are skipped before anything touches them.
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
             return null;
         try
         {

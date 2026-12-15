@@ -72,27 +72,70 @@ internal sealed class VsCodeSource(Locations locations, VsCodeFlavour flavour) :
                 AddEntries(list, paths);
                 AddOlder(list, "workspaces3", paths);
                 AddOlder(list, "workspaces2", paths);
-                AddOlder(list, "files3", paths);
             }
             written = File.GetLastWriteTimeUtc(json);
         }
 
+        var times = WorkspaceTimes();
+        var kept = new List<(string Path, DateTime? Time)>();
         var seen = new HashSet<string>();
-        var result = new List<RecentProject>();
         foreach (var path in paths)
         {
             if (!ProjectPaths.Exists(path) || !seen.Add(ProjectPaths.Key(path)))
                 continue;
-            var isWorkspace = path.EndsWith(".code-workspace", StringComparison.OrdinalIgnoreCase);
-            result.Add(new RecentProject(
-                flavour.Editor,
-                ProjectPaths.NameOf(path, dropExtension: isWorkspace),
-                path,
-                new DateTimeOffset(written, TimeSpan.Zero).AddMinutes(-result.Count),
-                launcher));
+            kept.Add((path, times.TryGetValue(ProjectPaths.Key(path), out var time) ? time : null));
         }
 
-        return result;
+        // What has no time of its own is placed after everything that has one, in the list's order: the list says
+        // only which was newer, so these are never made newer than a real time.
+        var oldest = kept.Where(k => k.Time is not null).Select(k => k.Time!.Value).DefaultIfEmpty(written).Min();
+        var unmatched = 0;
+        return kept.Select(k =>
+        {
+            var when = k.Time ?? oldest.AddMinutes(-(++unmatched));
+            var isWorkspace = k.Path.EndsWith(".code-workspace", StringComparison.OrdinalIgnoreCase);
+            return new RecentProject(flavour.Editor, ProjectPaths.NameOf(k.Path, dropExtension: isWorkspace), k.Path,
+                new DateTimeOffset(when, TimeSpan.Zero), launcher);
+        }).OrderByDescending(r => r.LastUsed).ToList();
+    }
+
+    /// <summary>
+    /// When each folder or workspace was last used: the last write of the <c>state.vscdb</c> in its
+    /// <c>User\workspaceStorage\&lt;hash&gt;</c> folder (VS Code saves it while the folder is open), else of that folder.
+    /// <c>workspace.json</c> there names the folder (<c>folder</c>) or workspace file (<c>workspace</c>).
+    /// </summary>
+    private Dictionary<string, DateTime> WorkspaceTimes()
+    {
+        var times = new Dictionary<string, DateTime>();
+        var root = Path.Combine(locations.AppData, flavour.DataFolder, "User", "workspaceStorage");
+        if (!Directory.Exists(root))
+            return times;
+
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            try
+            {
+                var json = Path.Combine(dir, "workspace.json");
+                if (!File.Exists(json))
+                    continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(json));
+                var uri = String(doc.RootElement, "folder") ?? String(doc.RootElement, "workspace");
+                if (ProjectPaths.FromUriOrPath(uri) is not { } path)
+                    continue;
+                var state = Path.Combine(dir, "state.vscdb");
+                var time = File.Exists(state) ? File.GetLastWriteTimeUtc(state) : Directory.GetLastWriteTimeUtc(dir);
+                var key = ProjectPaths.Key(path);
+                if (!times.TryGetValue(key, out var known) || known < time)
+                    times[key] = time;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                or InvalidOperationException)
+            {
+                // One damaged folder only loses that folder's time.
+            }
+        }
+
+        return times;
     }
 
     /// <summary>The list as the current versions write it: <c>entries</c> of folderUri, fileUri or workspace.configPath.</summary>
@@ -116,7 +159,9 @@ internal sealed class VsCodeSource(Locations locations, VsCodeFlavour flavour) :
         if (entry.ValueKind != JsonValueKind.Object)
             return;
         Add(String(entry, "folderUri"), paths);
-        Add(String(entry, "fileUri"), paths);
+        // A single file the user opened is not a project; only a workspace file is.
+        if (String(entry, "fileUri") is { } file && file.EndsWith(".code-workspace", StringComparison.OrdinalIgnoreCase))
+            Add(file, paths);
         Add(String(entry, "configURIPath"), paths);
         if (entry.TryGetProperty("workspace", out var workspace) && workspace.ValueKind == JsonValueKind.Object)
             Add(String(workspace, "configPath"), paths);

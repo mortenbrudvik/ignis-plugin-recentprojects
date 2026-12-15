@@ -24,6 +24,7 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
         if (!Directory.Exists(root))
             return [];
 
+        var launcher = FindDevenv();
         var byPath = new Dictionary<string, RecentProject>();
         foreach (var dir in Directory.EnumerateDirectories(root).Where(d => InstanceFolder().IsMatch(Path.GetFileName(d))))
         {
@@ -32,7 +33,7 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
                 continue;
             try
             {
-                foreach (var project in ReadFile(file))
+                foreach (var project in ReadFile(file, launcher))
                 {
                     var key = ProjectPaths.Key(project.Path);
                     if (!byPath.TryGetValue(key, out var known) || known.LastUsed < project.LastUsed)
@@ -48,7 +49,7 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
         return byPath.Values.OrderByDescending(p => p.LastUsed).ToList();
     }
 
-    private static List<RecentProject> ReadFile(string file)
+    private static List<RecentProject> ReadFile(string file, string? launcher)
     {
         var json = FindList(file);
         if (json is null)
@@ -79,7 +80,7 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
                 && DateTimeOffset.TryParse(when.GetString(), System.Globalization.CultureInfo.InvariantCulture, out var parsed)
                 ? parsed
                 : DateTimeOffset.MinValue;
-            result.Add(new RecentProject(Editor, ProjectPaths.NameOf(path, dropExtension: File.Exists(path)), path, accessed, null));
+            result.Add(new RecentProject(Editor, ProjectPaths.NameOf(path, dropExtension: File.Exists(path)), path, accessed, launcher));
         }
 
         return result;
@@ -105,5 +106,29 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The newest <c>devenv.exe</c> under <c>%ProgramFiles%\Microsoft Visual Studio\&lt;year&gt;\&lt;edition&gt;\Common7\IDE</c>
+    /// (Community, Professional, Enterprise, Preview...), or null.
+    /// </summary>
+    private string? FindDevenv()
+    {
+        var root = Path.Combine(locations.ProgramFiles, "Microsoft Visual Studio");
+        if (!Directory.Exists(root))
+            return null;
+        try
+        {
+            return Directory.EnumerateDirectories(root)
+                .SelectMany(Directory.EnumerateDirectories)
+                .Select(edition => Path.Combine(edition, "Common7", "IDE", "devenv.exe"))
+                .Where(File.Exists)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }

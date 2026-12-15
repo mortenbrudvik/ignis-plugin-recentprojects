@@ -57,10 +57,10 @@ internal sealed partial class JetBrainsSource(Locations locations) : IProjectSou
             {
                 try
                 {
-                    foreach (var (path, lastUsed) in ReadList(file))
+                    foreach (var (path, lastUsed, displayName) in ReadList(file))
                     {
                         var launcher = info.ExeName.Length == 0 ? null : FindLauncher(info.ExeName, launchers);
-                        var project = new RecentProject(info.Editor, ProjectPaths.NameOf(path, dropExtension: File.Exists(path)), path, lastUsed, launcher);
+                        var project = new RecentProject(info.Editor, displayName ?? ProjectPaths.NameOf(path, dropExtension: File.Exists(path)), path, lastUsed, launcher);
                         var key = ProjectPaths.Key(path);
                         if (!entries.TryGetValue(key, out var known) || known.LastUsed < lastUsed)
                             entries[key] = project;
@@ -97,21 +97,22 @@ internal sealed partial class JetBrainsSource(Locations locations) : IProjectSou
             .Select(f => (f.Product, f.Path));
     }
 
-    private IEnumerable<(string Path, DateTimeOffset LastUsed)> ReadList(string file)
+    private IEnumerable<(string Path, DateTimeOffset LastUsed, string? DisplayName)> ReadList(string file)
     {
         var written = File.GetLastWriteTimeUtc(file);
         XDocument doc;
         using (var reader = XmlReader.Create(file, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }))
             doc = XDocument.Load(reader);
 
-        var found = new List<(string, DateTimeOffset)>();
+        var found = new List<(string, DateTimeOffset, string?)>();
         foreach (var entry in doc.Descendants("entry"))
         {
             if (entry.Attribute("key")?.Value is not { } key || ExpandPath(key) is not { } path || !ProjectPaths.Exists(path))
                 continue;
             var stamp = Timestamp(entry, "activationTimestamp") ?? Timestamp(entry, "projectOpenTimestamp")
                 ?? new DateTimeOffset(written, TimeSpan.Zero);
-            found.Add((path, stamp));
+            var name = entry.Descendants("RecentProjectMetaInfo").FirstOrDefault()?.Attribute("displayName")?.Value;
+            found.Add((path, stamp, string.IsNullOrWhiteSpace(name) ? null : name));
         }
 
         if (found.Count > 0)
@@ -123,7 +124,7 @@ internal sealed partial class JetBrainsSource(Locations locations) : IProjectSou
         foreach (var value in older)
         {
             if (ExpandPath(value) is { } path && ProjectPaths.Exists(path))
-                found.Add((path, new DateTimeOffset(written, TimeSpan.Zero).AddMinutes(-found.Count)));
+                found.Add((path, new DateTimeOffset(written, TimeSpan.Zero).AddMinutes(-found.Count), null));
         }
 
         return found;
@@ -132,7 +133,9 @@ internal sealed partial class JetBrainsSource(Locations locations) : IProjectSou
     private static DateTimeOffset? Timestamp(XElement entry, string name)
     {
         var value = entry.Descendants("option").FirstOrDefault(o => (string?)o.Attribute("name") == name)?.Attribute("value")?.Value;
-        return long.TryParse(value, out var ms) && ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+        // A value outside what a date can hold is no time at all (the next kind of time, or the file's, is used).
+        const long LastValidMs = 253_402_300_799_999;
+        return long.TryParse(value, out var ms) && ms > 0 && ms <= LastValidMs ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
     }
 
     private string? ExpandPath(string? text)

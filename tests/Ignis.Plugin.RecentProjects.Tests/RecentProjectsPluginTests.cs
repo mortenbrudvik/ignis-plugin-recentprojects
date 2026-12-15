@@ -110,7 +110,7 @@ public sealed class RecentProjectsPluginTests : IDisposable
     }
 
     [Fact]
-    public async Task VisualStudioOpensTheSolutionFileWithWindows()
+    public async Task WithoutDevenvASolutionOpensByAssociationAsOpenSolution()
     {
         var sln = _box.File(_box.Under(_box.Root, "code", "app", "app.sln"));
         var row = (await Query(Plugin(P("Visual Studio", sln, 1)), "")).Single();
@@ -119,11 +119,39 @@ public sealed class RecentProjectsPluginTests : IDisposable
 
         actions.Count.ShouldBe(3);
         actions[0].Kind.ShouldBe("open");
-        actions[0].Title.ShouldBe("Open in Visual Studio");
+        actions[0].Title.ShouldBe("Open solution");
         actions[0].Target.ShouldBe(sln);
         actions[0].Default.ShouldBeTrue();
         actions[1].Title.ShouldBe("Show in Explorer");
         actions[1].Target.ShouldBe(Path.GetDirectoryName(sln));
+    }
+
+    [Fact]
+    public async Task WithDevenvVisualStudioIsStartedWithThePathAsOneArgument()
+    {
+        var sln = _box.File(_box.Under(_box.Root, "code", "my app", "my app.sln"));
+        var exe = _box.Exe(_box.Under(_box.Root, "devenv.exe"));
+        var row = (await Query(Plugin(P("Visual Studio", sln, 1, exe)), "")).Single();
+
+        var actions = Wire(row);
+
+        actions[0].Kind.ShouldBe("launch");
+        actions[0].Title.ShouldBe("Open in Visual Studio");
+        actions[0].Command.ShouldBe(exe);
+        actions[0].Args.ShouldBe([sln]);
+    }
+
+    [Fact]
+    public async Task AVisualStudioFolderWithoutDevenvOpensInExplorer()
+    {
+        var folder = _box.Project("webapp");
+        var row = (await Query(Plugin(P("Visual Studio", folder, 1)), "")).Single();
+
+        var actions = Wire(row);
+
+        actions[0].Kind.ShouldBe("open");
+        actions[0].Title.ShouldBe("Open folder");
+        actions[0].Target.ShouldBe(folder);
     }
 
     [Fact]

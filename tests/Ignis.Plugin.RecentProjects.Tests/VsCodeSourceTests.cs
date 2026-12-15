@@ -46,7 +46,7 @@ public sealed class VsCodeSourceTests : IDisposable
     }
 
     [Fact]
-    public void WorkspaceFilesAndFilesAreListedWithTheirNames()
+    public void WorkspaceFilesAreListedWithTheirNameAndPlainFilesAreNot()
     {
         var ws = _box.File(_box.Under(_box.Root, "code", "mine.code-workspace"), "{}");
         var file = _box.File(_box.Under(_box.Root, "code", "notes.md"), "x");
@@ -56,8 +56,8 @@ public sealed class VsCodeSourceTests : IDisposable
 
         var rows = Read();
 
-        rows.Select(r => r.Name).ShouldBe(["mine", "notes.md"]);
-        rows.Select(r => r.Path).ShouldBe([ws, file]);
+        rows.Select(r => r.Name).ShouldBe(["mine"]);
+        rows.Select(r => r.Path).ShouldBe([ws]);
     }
 
     [Fact]
@@ -168,5 +168,96 @@ public sealed class VsCodeSourceTests : IDisposable
         var exe = _box.Exe(_box.Under(_box.ProgramFiles, "Microsoft VS Code", "Code.exe"));
 
         Read().Single().Launcher.ShouldBe(exe);
+    }
+
+    [Fact]
+    public void EachFolderGetsTheTimeOfItsWorkspaceStorage()
+    {
+        var a = _box.Project("alpha");
+        var b = _box.Project("beta");
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", Json(Folder(a), Folder(b))));
+        var tA = new DateTime(2025, 3, 1, 10, 0, 0, DateTimeKind.Utc);
+        var tB = new DateTime(2025, 6, 1, 10, 0, 0, DateTimeKind.Utc);
+        _box.WorkspaceStorage("Code", "h1", "folder", a, tA);
+        _box.WorkspaceStorage("Code", "h2", "folder", b, tB);
+
+        var rows = Read();
+
+        // The list's order says alpha is newer, but the folders' own times say beta was used later: the times win.
+        rows.Select(r => r.Name).ShouldBe(["beta", "alpha"]);
+        rows[0].LastUsed.UtcDateTime.ShouldBe(tB);
+        rows[1].LastUsed.UtcDateTime.ShouldBe(tA);
+    }
+
+    [Fact]
+    public void AWorkspaceFilesTimeComesFromItsWorkspaceKeyAndAMissingStateFallsBackToTheFolder()
+    {
+        var ws = _box.File(_box.Under(_box.Root, "code", "mine.code-workspace"), "{}");
+        var a = _box.Project("alpha");
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", Json(
+            $"{{\"workspace\":{{\"id\":\"abc\",\"configPath\":\"{Sandbox.FileUri(ws)}\"}}}}", Folder(a))));
+        var t = new DateTime(2025, 3, 1, 10, 0, 0, DateTimeKind.Utc);
+        _box.WorkspaceStorage("Code", "h1", "workspace", ws, t);
+        _box.WorkspaceStorage("Code", "h2", "folder", a, null);
+        var folderTime = new DateTime(2025, 2, 1, 10, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(_box.Under(_box.AppData, "Code", "User", "workspaceStorage", "h2"), folderTime);
+
+        var rows = Read();
+
+        rows.Single(r => r.Name == "mine").LastUsed.UtcDateTime.ShouldBe(t);
+        rows.Single(r => r.Name == "alpha").LastUsed.UtcDateTime.ShouldBe(folderTime);
+    }
+
+    [Fact]
+    public void FoldersWithoutAMatchAreOlderThanEveryMatchedOne()
+    {
+        var a = _box.Project("alpha");
+        var b = _box.Project("beta");
+        var c = _box.Project("gamma");
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", Json(Folder(a), Folder(b), Folder(c))));
+        var t = new DateTime(2020, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        _box.WorkspaceStorage("Code", "h", "folder", c, t);
+
+        var rows = Read();
+
+        rows.Select(r => r.Name).ShouldBe(["gamma", "alpha", "beta"]);
+        rows[1].LastUsed.ShouldBeLessThan(rows[0].LastUsed);
+        rows[2].LastUsed.ShouldBeLessThan(rows[1].LastUsed);
+    }
+
+    [Fact]
+    public void InsidersUsesItsOwnWorkspaceStorage()
+    {
+        var a = _box.Project("alpha");
+        _box.StateDb(StateDbPath("Code - Insiders"), ("history.recentlyOpenedPathsList", Json(Folder(a))));
+        var t = new DateTime(2025, 3, 1, 10, 0, 0, DateTimeKind.Utc);
+        _box.WorkspaceStorage("Code - Insiders", "h", "folder", a, t);
+
+        Read(VsCodeFlavour.Insiders).Single().LastUsed.UtcDateTime.ShouldBe(t);
+    }
+
+    [Fact]
+    public void NetworkWslAndOtherSharePathsAreNeverListedOrChecked()
+    {
+        var a = _box.Project("alpha");
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", Json(
+            "{\"folderUri\":\"file://wsl%24/Ubuntu/home/me\"}",
+            "{\"folderUri\":\"file://wsl.localhost/Ubuntu/home/me\"}",
+            "{\"folderUri\":\"file://server/share/x\"}",
+            "{\"folderUri\":\"file:////server/share/x\"}",
+            Folder(a))));
+
+        Read().Select(r => r.Path).ShouldBe([a]);
+    }
+
+    [Fact]
+    public void OnlyWorkspaceFilesAreKeptOfTheSingleFiles()
+    {
+        var ws = _box.File(_box.Under(_box.Root, "code", "mine.code-workspace"), "{}");
+        var file = _box.File(_box.Under(_box.Root, "code", "notes.md"), "x");
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", Json(
+            $"{{\"fileUri\":\"{Sandbox.FileUri(file)}\"}}", $"{{\"fileUri\":\"{Sandbox.FileUri(ws)}\"}}")));
+
+        Read().Select(r => r.Path).ShouldBe([ws]);
     }
 }

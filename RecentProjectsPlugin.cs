@@ -75,10 +75,11 @@ internal sealed class RecentProjectsPlugin(ProjectIndex index, PluginLog? log = 
             ];
         }
 
-        // Visual Studio's solutions open with the program Windows has chosen for them. Anything else without a program
-        // we found is shown in Explorer: another editor must not be given a file only Visual Studio understands.
+        // Without devenv.exe a solution opens with the program Windows has chosen for it (not named: it may be another
+        // program). Anything else without a program we found is shown in Explorer: another editor must not be given a
+        // file only Visual Studio understands.
         if (project.Editor == VisualStudioSource.Editor && File.Exists(path))
-            return [PluginAction.Open(path, "Open in Visual Studio") with { IsDefault = true }, explorer, copy];
+            return [PluginAction.Open(path, "Open solution") with { IsDefault = true }, explorer, copy];
 
         return [PluginAction.Open(folder, "Open folder") with { IsDefault = true, Shortcut = "Alt+O" }, copy];
     }

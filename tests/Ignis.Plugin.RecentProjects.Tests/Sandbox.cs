@@ -68,5 +68,17 @@ public sealed class Sandbox : IDisposable
         return path;
     }
 
+    /// <summary>VS Code's <c>workspaceStorage\&lt;hash&gt;</c> folder for a project, with its state.vscdb written at <paramref name="stateTime"/>.</summary>
+    public void WorkspaceStorage(string dataFolder, string hash, string kind, string path, DateTime? stateTime)
+    {
+        var dir = Under(AppData, dataFolder, "User", "workspaceStorage", hash);
+        File(Path.Combine(dir, "workspace.json"), "{\"" + kind + "\":\"" + FileUri(path) + "\"}");
+        if (stateTime is { } time)
+        {
+            var db = File(Path.Combine(dir, "state.vscdb"), "x");
+            System.IO.File.SetLastWriteTimeUtc(db, time);
+        }
+    }
+
     public static string FileUri(string path) => new Uri(path).AbsoluteUri;
 }
