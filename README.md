@@ -1,71 +1,67 @@
-# Ignis.Plugin.RecentProjects
+# Recent Projects
 
-A plugin for Ignis, the launcher for Windows 11. Type `proj` and some text in Ignis, and the plugin
-shows the text in upper case; Enter copies it. Make it do what you want in `Ignis_Plugin_RecentProjectsQueryHandler.cs`, and set
-its name, description and author in `plugin.json`.
+An [Ignis](https://brudvik.com/ignis) plugin (`ignis.recentprojects`) that lists the folders and solutions you opened lately in VS Code, Visual Studio and JetBrains IDEs, and opens one in its editor. It needs Ignis 2.2.0 or later.
 
-## Build the plugin
+## Using it
 
-```powershell
+Type `proj` in Ignis. The list shows the 20 newest projects. Add words after `proj` to narrow it: a project is shown only if its name or path contains every word (case does not matter), up to 50 rows, newest first.
+
+```
+proj                 the 20 most recent
+proj ignis           folders and solutions with "ignis" in the name or path
+proj code api        "code" and "api" both somewhere in the name or path
+```
+
+A row shows the folder or solution name, and under it the editor and the path, for example `Rider · C:\code\app\app.sln`. The same folder in two editors is two rows, one for each editor, because Enter opens that editor.
+
+| Key | Action |
+| --- | --- |
+| Enter | Open the project in its editor ("Open in VS Code", "Open in Rider" and so on) |
+| Alt+O | Show the folder in Explorer (for a solution file, the folder it is in) |
+| Alt+C | Copy the path |
+
+When Ignis cannot find the editor's program, Enter shows the folder in Explorer instead ("Open folder"). Visual Studio solutions are opened with the program Windows has chosen for them.
+
+Only projects that still exist on this PC are shown. Remote ones (SSH, WSL, dev containers, virtual file systems) are skipped.
+
+## Where the lists come from
+
+Nothing is written, and an editor that is not installed simply gives no rows.
+
+| Editor | What is read | Start the editor with |
+| --- | --- | --- |
+| VS Code, VS Code Insiders, Cursor | `%APPDATA%\Code\User\globalStorage\state.vscdb` (the `history.recentlyOpenedPathsList` row; `Code - Insiders` and `Cursor` in place of `Code`), or `storage.json` of older versions | `Code.exe` in `%LOCALAPPDATA%\Programs\Microsoft VS Code` or `%ProgramFiles%\Microsoft VS Code` (and the same for Insiders and `cursor\Cursor.exe`) |
+| Visual Studio 2019 and later | `%LOCALAPPDATA%\Microsoft\VisualStudio\<version>.0_<id>\ApplicationPrivateSettings.xml`, the `CodeContainers.Offline` list (experimental `...Exp` instances are not read) | The program Windows has for `.sln` files |
+| JetBrains IDEs (IntelliJ IDEA, PyCharm, WebStorm, Rider, CLion, GoLand, DataGrip, DataSpell, PhpStorm, RubyMine, RustRover, Aqua) | `%APPDATA%\JetBrains\<Product><version>\options\recentProjects.xml` and `recentSolutions.xml`, the newest version of each product | The product's `bin\<name>64.exe` found in `%ProgramFiles%\JetBrains\*`, `%LOCALAPPDATA%\Programs\*` or the Toolbox's `apps` folder (the newest build) |
+
+How "newest" is decided: Visual Studio and JetBrains write a time for each project. VS Code writes only the order, so its projects are placed one minute apart, counted back from when its list was last saved. Mixed lists are therefore ordered by those times, and VS Code's are approximate.
+
+The lists are read when you search and kept for 30 seconds, so typing does not read the files again at every key. A file that is damaged or locked is skipped and logged once in the plugin's log (the log line names the file and the kind of error, never its content); the other editors still answer.
+
+VS Code's database is opened read-only through the SQLite that ships with Windows (`winsqlite3.dll`), so it works while VS Code is running and nothing extra comes with the plugin.
+
+## Permissions
+
+- `launch`: to start the editor's program with the project's path (Enter). Showing a folder in Explorer and copying a path need no permission.
+
+## What it reads or changes on the PC
+
+It reads the editors' recent lists named above, and looks for the editors' programs in the folders named above. It changes nothing, keeps no data of its own and uses no network.
+
+## Limits
+
+- Programs are found in their usual places only. A JetBrains IDE or VS Code installed somewhere else is shown with "Open folder" instead of "Open in ...".
+- Visual Studio is not started by path: the solution is opened with whatever Windows uses for `.sln` files.
+- Only Visual Studio 2019 and later, and the VS Code family, are read (Visual Studio Code builds that keep the list somewhere other than the files above show nothing).
+
+## Building
+
+The plugin is built with the Ignis Plugin SDK (`Ignis.Plugins.Sdk` 1.1.0) as a Native AOT executable.
+
+```
+dotnet build
+dotnet test tests/Ignis.Plugin.RecentProjects.Tests
 dotnet publish -c Release
 ```
 
-This compiles the plugin with Native AOT, as one exe that needs no .NET runtime, and writes the installable
-package `bin\Release\ignis.recentprojects-1.0.0.zip` (named after `id` and `version` in `plugin.json`). Use
-`dotnet publish`; Visual Studio's Publish command isn't supported.
-
-You need:
-
-- the .NET 10 SDK;
-- the C++ build tools, which Native AOT uses: the "Desktop development with C++" workload, in Visual Studio or
-  in the Build Tools for Visual Studio.
-
-If the publish fails with an error about `vswhere`, put Visual Studio's installer folder on `PATH` and publish
-again:
-
-```powershell
-$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
-dotnet publish -c Release
-```
-
-## Install it in Ignis
-
-Open Ignis's Settings (right-click the Ignis icon in the notification area and choose **Settings...**). Under
-**Plugins**, choose **Install plugin**, pick the ZIP and answer Yes. Then open Ignis and type
-`proj hello`.
-
-To update the plugin, raise `version` in `plugin.json`, publish again and install the new ZIP.
-
-The plugin's log is `Logs\Plugins\ignis.recentprojects.log` in Ignis's data folder; the plugin's card in Settings opens it
-with **View log**. The data folder is `%LOCALAPPDATA%\Ignis` with the installer build of Ignis, and
-`%LOCALAPPDATA%\Packages\MortenBrudvik.Ignis_x7deb10xce5bj\LocalCache\Local\Ignis` with the Microsoft Store build
-(unless the installer build made `%LOCALAPPDATA%\Ignis` on that Windows account first).
-
-## Publishing your plugin
-
-This folder (the one with `plugin.json`) must be the root of the repository: GitHub runs only the workflows in
-`.github/workflows` at the root. Push the repository to GitHub. To make a release:
-
-1. Set `version` in `plugin.json` to the version you release (three numbers, such as `0.1.0`) and commit.
-2. Tag the commit `v<version>` (for example `git tag v0.1.0`) and push the tag (`git push origin v0.1.0`).
-
-The workflow in `.github/workflows/release.yml` then checks that the tag matches `version` (`build/check-tag.ps1`),
-builds the ZIP with `dotnet publish -c Release`, attests it and creates a GitHub release with the ZIP attached.
-The attestation proves that this ZIP was built from this commit by this repository's workflow. Check a downloaded
-ZIP with `gh attestation verify <zip> --repo <owner>/<repository>`.
-
-## Getting your plugin listed
-
-The Ignis plugin list takes plugins with a public repository, a license and releases made by this workflow, which
-runs on GitHub's own runners as the list requires. What else it requires, how to send yours, and what the review
-looks at: https://github.com/mortenbrudvik/ignis-plugin-registry/blob/main/CONTRIBUTING.md
-
-Before the first release, make sure the plugin's id (`ignis.recentprojects`, the `id` in `plugin.json`) is one that is
-yours, such as `yourname.weather`: the list keeps an id for good, and a plain name is easily taken. Change `id` in
-`plugin.json` before you tag; a new project takes it as an option, `dotnet new ignis-plugin -n Weather --id
-yourname.weather`.
-
-## More
-
-The plugin guide covers results and actions, item sources, settings, secrets, host services and everything in
-`plugin.json`: https://brudvik.com/ignis/plugins
+The tests write sample files in the formats above into a temporary folder; they never read your real editor data or start an editor.
