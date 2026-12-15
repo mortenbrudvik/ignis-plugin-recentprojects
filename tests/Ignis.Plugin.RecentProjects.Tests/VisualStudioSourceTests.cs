@@ -126,4 +126,27 @@ public sealed class VisualStudioSourceTests : IDisposable
 
         Read().Single().Launcher.ShouldBe(exe);
     }
+
+    [Fact]
+    public void VisualStudio2019InProgramFilesX86IsFound()
+    {
+        var a = _box.File(_box.Under(_box.Root, "code", "a", "a.sln"));
+        _box.File(Settings("16.0_1ace5537"), SettingsXml((a, "2024-03-21T21:07:29+00:00")));
+        var exe = _box.Exe(_box.Under(_box.ProgramFilesX86, "Microsoft Visual Studio", "2019", "Community", "Common7", "IDE", "devenv.exe"));
+
+        Read().Single().Launcher.ShouldBe(exe);
+    }
+
+    [Fact]
+    public void TheNewestDevenvOfBothProgramFilesFoldersIsTheLauncher()
+    {
+        var a = _box.File(_box.Under(_box.Root, "code", "a", "a.sln"));
+        _box.File(Settings("17.0_1ace5537"), SettingsXml((a, "2024-03-21T21:07:29+00:00")));
+        var old = _box.Exe(_box.Under(_box.ProgramFilesX86, "Microsoft Visual Studio", "2019", "Community", "Common7", "IDE", "devenv.exe"));
+        File.SetLastWriteTimeUtc(old, new DateTime(2022, 1, 1));
+        var exe = _box.Exe(_box.Under(_box.ProgramFiles, "Microsoft Visual Studio", "2022", "Community", "Common7", "IDE", "devenv.exe"));
+        File.SetLastWriteTimeUtc(exe, new DateTime(2024, 1, 1));
+
+        Read().Single().Launcher.ShouldBe(exe);
+    }
 }

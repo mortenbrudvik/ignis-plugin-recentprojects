@@ -164,4 +164,37 @@ public sealed class ProjectIndexTests
         await warm;
         source.Reads.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task AQueryIsAnsweredFromTheOldListWhileARefreshIsStuckOnTheDisk()
+    {
+        var entered = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var reads = 0;
+        var source = new FakeSource("slow disk", _ =>
+        {
+            if (Interlocked.Increment(ref reads) > 1)
+            {
+                // The existence checks of the second read hang.
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return [P("VS Code", @"C:\a\alpha", 1)];
+        });
+        var index = Index(source);
+        index.Search("").Count.ShouldBe(1);
+
+        _time.Advance(TimeSpan.FromSeconds(31));
+        var refresh = Task.Run(() => index.Search(""));
+        entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+
+        var query = Task.Run(() => index.Search("alpha"));
+        (await Task.WhenAny(query, Task.Delay(2000))).ShouldBe(query);
+        query.Result.Count.ShouldBe(1);
+        source.Reads.ShouldBe(2);
+
+        release.Set();
+        (await refresh).Count.ShouldBe(1);
+    }
 }

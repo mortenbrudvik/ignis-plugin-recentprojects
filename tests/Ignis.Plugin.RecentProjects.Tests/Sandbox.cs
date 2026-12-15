@@ -9,15 +9,16 @@ public sealed class Sandbox : IDisposable
     public string AppData => Path.Combine(Root, "Roaming");
     public string LocalAppData => Path.Combine(Root, "Local");
     public string ProgramFiles => Path.Combine(Root, "Program Files");
+    public string ProgramFilesX86 => Path.Combine(Root, "Program Files (x86)");
     public string UserHome => Path.Combine(Root, "Home");
 
     public Sandbox()
     {
-        foreach (var dir in new[] { AppData, LocalAppData, ProgramFiles, UserHome })
+        foreach (var dir in new[] { AppData, LocalAppData, ProgramFiles, ProgramFilesX86, UserHome })
             Directory.CreateDirectory(dir);
     }
 
-    internal Locations Locations => new(AppData, LocalAppData, ProgramFiles, UserHome);
+    internal Locations Locations => new(AppData, LocalAppData, ProgramFiles, ProgramFilesX86, UserHome);
 
     public void Dispose()
     {

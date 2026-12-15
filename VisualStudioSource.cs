@@ -109,17 +109,19 @@ internal sealed partial class VisualStudioSource(Locations locations) : IProject
     }
 
     /// <summary>
-    /// The newest <c>devenv.exe</c> under <c>%ProgramFiles%\Microsoft Visual Studio\&lt;year&gt;\&lt;edition&gt;\Common7\IDE</c>
-    /// (Community, Professional, Enterprise, Preview...), or null.
+    /// The newest <c>devenv.exe</c> under <c>Microsoft Visual Studio\&lt;year&gt;\&lt;edition&gt;\Common7\IDE</c> in Program Files
+    /// or Program Files (x86) (Community, Professional, Enterprise, Preview...), or null.
     /// </summary>
     private string? FindDevenv()
     {
-        var root = Path.Combine(locations.ProgramFiles, "Microsoft Visual Studio");
-        if (!Directory.Exists(root))
-            return null;
         try
         {
-            return Directory.EnumerateDirectories(root)
+            // Visual Studio 2022 and later are 64-bit (Program Files); 2019 and older are in Program Files (x86).
+            return new[] { locations.ProgramFiles, locations.ProgramFilesX86 }
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(programFiles => Path.Combine(programFiles, "Microsoft Visual Studio"))
+                .Where(Directory.Exists)
+                .SelectMany(Directory.EnumerateDirectories)
                 .SelectMany(Directory.EnumerateDirectories)
                 .Select(edition => Path.Combine(edition, "Common7", "IDE", "devenv.exe"))
                 .Where(File.Exists)

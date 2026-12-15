@@ -10,7 +10,8 @@ internal sealed class ProjectIndex(IReadOnlyList<IProjectSource> sources, TimePr
     internal const int SearchRows = 50;
     private static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(30);
 
-    private readonly object _gate = new();
+    private readonly object _gate = new(); // guards _all and _readAt, held only to read or publish them
+    private readonly object _build = new(); // one read of the sources at a time
     private readonly HashSet<string> _warned = [];
     private IReadOnlyList<RecentProject> _all = [];
     private DateTimeOffset _readAt = DateTimeOffset.MinValue;
@@ -29,25 +30,61 @@ internal sealed class ProjectIndex(IReadOnlyList<IProjectSource> sources, TimePr
 
     /// <summary>
     /// Builds the list now (blocking), so the first search finds it ready. A search that comes while this runs waits
-    /// for the same build: the lock lets only one read happen, so the sources are read once.
+    /// for the same build: the build lock lets only one read happen, so the sources are read once.
     /// </summary>
     public void Warm() => _ = All();
 
     private IReadOnlyList<RecentProject> All()
     {
-        lock (_gate)
-        {
-            var now = time.GetUtcNow();
-            if (now - _readAt >= MaxAge)
-            {
-                _all = Merge(sources.SelectMany(ReadOne));
-                _readAt = now;
-            }
+        var (list, readAt) = Snapshot();
+        if (time.GetUtcNow() - readAt < MaxAge)
+            return list;
 
-            return _all;
+        // Reading the sources checks that each project still exists, and a slow disk can hold that for long. It is
+        // done outside _gate, which only guards the finished list, so a query never waits on the disk when it has a
+        // list to use: while one thread reads, the others answer from the old one. Only before the first list exists
+        // is there nothing to use, and then they wait for the one build.
+        if (readAt != DateTimeOffset.MinValue)
+        {
+            if (!Monitor.TryEnter(_build))
+                return list;
+            try
+            {
+                return Rebuild();
+            }
+            finally
+            {
+                Monitor.Exit(_build);
+            }
         }
+
+        lock (_build)
+            return Rebuild();
     }
 
+    private (IReadOnlyList<RecentProject> List, DateTimeOffset ReadAt) Snapshot()
+    {
+        lock (_gate)
+            return (_all, _readAt);
+    }
+
+    /// <summary>Called holding <c>_build</c>, so one read runs at a time.</summary>
+    private IReadOnlyList<RecentProject> Rebuild()
+    {
+        var (list, readAt) = Snapshot();
+        var now = time.GetUtcNow();
+        if (now - readAt < MaxAge)
+            return list; // Another thread finished a read while this one waited.
+
+        var fresh = Merge(sources.SelectMany(ReadOne));
+        lock (_gate)
+        {
+            _all = fresh;
+            _readAt = now;
+        }
+
+        return fresh;
+    }
     private IEnumerable<RecentProject> ReadOne(IProjectSource source)
     {
         try
