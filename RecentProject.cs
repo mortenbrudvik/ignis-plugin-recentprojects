@@ -16,8 +16,8 @@ internal interface IProjectSource
 
     /// <summary>
     /// The editor's recent projects that still exist on this PC. An editor that is not installed gives none. A file that
-    /// is damaged or locked throws <see cref="IOException"/> (or <see cref="System.Text.Json.JsonException"/> or
-    /// <see cref="System.Xml.XmlException"/>), which the caller logs and skips.
+    /// is damaged or locked does not stop the others: <paramref name="problem"/> is told which one and why, and the rest
+    /// is returned.
     /// </summary>
-    IReadOnlyList<RecentProject> Read();
+    IReadOnlyList<RecentProject> Read(Action<string, Exception> problem);
 }

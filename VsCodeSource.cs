@@ -24,7 +24,20 @@ internal sealed class VsCodeSource(Locations locations, VsCodeFlavour flavour) :
 
     public string Name => flavour.Editor;
 
-    public IReadOnlyList<RecentProject> Read()
+    public IReadOnlyList<RecentProject> Read(Action<string, Exception> problem)
+    {
+        try
+        {
+            return ReadLists();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            problem(flavour.Editor + "'s recent list", ex);
+            return [];
+        }
+    }
+
+    private List<RecentProject> ReadLists()
     {
         var storage = Path.Combine(locations.AppData, flavour.DataFolder, "User", "globalStorage");
         if (!Directory.Exists(storage))

@@ -15,7 +15,9 @@ public sealed class VsCodeSourceTests : IDisposable
     private static string Folder(string path) => $"{{\"folderUri\":\"{Sandbox.FileUri(path)}\"}}";
 
     private IReadOnlyList<RecentProject> Read(VsCodeFlavour? flavour = null) =>
-        new VsCodeSource(_box.Locations, flavour ?? VsCodeFlavour.Code).Read();
+        new VsCodeSource(_box.Locations, flavour ?? VsCodeFlavour.Code).Read((what, ex) => _problems.Add(what + ": " + ex.GetType().Name));
+
+    private readonly List<string> _problems = [];
 
     [Fact]
     public void FoldersAreListedNewestFirstWithTheEditorAndTheirNames()
@@ -114,11 +116,21 @@ public sealed class VsCodeSourceTests : IDisposable
     }
 
     [Fact]
-    public void ACorruptDatabaseThrowsSoTheCallerCanLogIt()
+    public void ACorruptDatabaseIsReportedAndGivesNoRows()
     {
         _box.File(StateDbPath(), new string('x', 5000));
 
-        Should.Throw<IOException>(() => Read());
+        Read().ShouldBeEmpty();
+        _problems.ShouldBe(["VS Code's recent list: IOException"]);
+    }
+
+    [Fact]
+    public void AnEntryListThatIsNotJsonIsReportedToo()
+    {
+        _box.StateDb(StateDbPath(), ("history.recentlyOpenedPathsList", "{not json"));
+
+        Read().ShouldBeEmpty();
+        _problems.ShouldHaveSingleItem().ShouldStartWith("VS Code's recent list: Json");
     }
 
     [Fact]
