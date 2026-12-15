@@ -1,0 +1,128 @@
+using Microsoft.Extensions.Time.Testing;
+using Shouldly;
+
+namespace Ignis.Plugin.RecentProjects.Tests;
+
+public sealed class ProjectIndexTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+    private readonly FakeTimeProvider _time = new(Now);
+    private readonly List<string> _warnings = [];
+
+    private sealed class FakeSource(string name, Func<Action<string, Exception>, IReadOnlyList<RecentProject>> read) : IProjectSource
+    {
+        public int Reads;
+        public string Name => name;
+        public IReadOnlyList<RecentProject> Read(Action<string, Exception> problem)
+        {
+            Reads++;
+            return read(problem);
+        }
+    }
+
+    private static RecentProject P(string editor, string path, int minutesAgo) =>
+        new(editor, Path.GetFileName(path), path, Now.AddMinutes(-minutesAgo), null);
+
+    private static FakeSource Source(params RecentProject[] rows) => new("fake", _ => rows);
+
+    private ProjectIndex Index(params IProjectSource[] sources) =>
+        new(sources, _time, message => _warnings.Add(message));
+
+    [Fact]
+    public void AllEditorsAreMergedNewestFirst()
+    {
+        var index = Index(
+            Source(P("VS Code", @"C:\a\alpha", 30), P("VS Code", @"C:\a\gamma", 5)),
+            Source(P("Rider", @"C:\a\beta", 10)));
+
+        index.Search("").Select(r => r.Name).ShouldBe(["gamma", "beta", "alpha"]);
+    }
+
+    [Fact]
+    public void TheSameFolderInTwoEditorsGivesTwoRowsButOnceInOne()
+    {
+        var index = Index(
+            Source(P("VS Code", @"C:\a\alpha", 30), P("VS Code", @"c:\A\ALPHA", 5)),
+            Source(P("Rider", @"C:\a\alpha", 10)));
+
+        var rows = index.Search("");
+
+        rows.Count.ShouldBe(2);
+        rows.Select(r => r.Editor).ShouldBe(["VS Code", "Rider"]);
+        rows[0].LastUsed.ShouldBe(Now.AddMinutes(-5));
+    }
+
+    [Fact]
+    public void EveryWordMustBeInTheNameOrThePathIgnoringCase()
+    {
+        var index = Index(Source(
+            P("VS Code", @"C:\code\Ignis\plugins", 1),
+            P("VS Code", @"C:\code\ignis-plugin-clip", 2),
+            P("VS Code", @"C:\other\ignis", 3)));
+
+        index.Search("ignis").Count.ShouldBe(3);
+        index.Search("IGNIS plug").Select(r => r.Path).ShouldBe([@"C:\code\Ignis\plugins", @"C:\code\ignis-plugin-clip"]);
+        index.Search("code clip").Select(r => r.Path).ShouldBe([@"C:\code\ignis-plugin-clip"]);
+        index.Search("zzz").ShouldBeEmpty();
+        index.Search("  ignis   other ").Select(r => r.Path).ShouldBe([@"C:\other\ignis"]);
+    }
+
+    [Fact]
+    public void AnEmptySearchGivesTheTwentyNewestAndASearchAtMostFifty()
+    {
+        var rows = Enumerable.Range(0, 80).Select(i => P("VS Code", $@"C:\a\p{i:D2}", i)).ToArray();
+        var index = Index(Source(rows));
+
+        var all = index.Search("");
+        all.Count.ShouldBe(20);
+        all[0].Name.ShouldBe("p00");
+        index.Search("p").Count.ShouldBe(50);
+    }
+
+    [Fact]
+    public void TheListIsReadOnceFor30SecondsThenAgain()
+    {
+        var source = Source(P("VS Code", @"C:\a\alpha", 1));
+        var index = Index(source);
+
+        index.Search("");
+        index.Search("a");
+        _time.Advance(TimeSpan.FromSeconds(29));
+        index.Search("");
+        source.Reads.ShouldBe(1);
+
+        _time.Advance(TimeSpan.FromSeconds(2));
+        index.Search("");
+        source.Reads.ShouldBe(2);
+    }
+
+    [Fact]
+    public void AProblemIsLoggedOnceNotAtEveryRead()
+    {
+        var source = new FakeSource("fake", problem =>
+        {
+            problem("Rider2025.3\\options\\recentSolutions.xml", new IOException("locked"));
+            return [P("Rider", @"C:\a\x", 1)];
+        });
+        var index = Index(source);
+
+        index.Search("").Count.ShouldBe(1);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        index.Search("").Count.ShouldBe(1);
+
+        _warnings.ShouldHaveSingleItem().ShouldBe("Skipped Rider2025.3\\options\\recentSolutions.xml: IOException");
+    }
+
+    [Fact]
+    public void ASourceThatThrowsIsSkippedAndLoggedOnceWithoutAMessage()
+    {
+        var bad = new FakeSource("Bad editor", _ => throw new InvalidOperationException("C:\\secret\\path in text"));
+        var index = Index(bad, Source(P("VS Code", @"C:\a\alpha", 1)));
+
+        index.Search("").Select(r => r.Name).ShouldBe(["alpha"]);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        index.Search("");
+
+        _warnings.ShouldHaveSingleItem().ShouldBe("Skipped Bad editor: InvalidOperationException");
+    }
+}
