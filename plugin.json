@@ -1,0 +1,13 @@
+{
+  "id": "ignis.recentprojects",
+  "name": "Ignis.Plugin.RecentProjects",
+  "description": "Answers searches that start with 'proj'.",
+  "version": "1.0.0",
+  "author": "Morten Brudvik",
+  "protocolVersion": 1,
+  "minIgnisVersion": "2.1.0",
+  "run": { "command": "Ignis.Plugin.RecentProjects.exe" },
+  "keyword": "proj",
+  "permissions": [],
+  "logLevel": "Info"
+}
