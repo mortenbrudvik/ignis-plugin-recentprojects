@@ -93,6 +93,7 @@ public sealed class ProjectIndexTests
 
         _time.Advance(TimeSpan.FromSeconds(2));
         index.Search("");
+        SpinWait.SpinUntil(() => source.Reads == 2, TimeSpan.FromSeconds(10)).ShouldBeTrue(); // the refresh runs in the background
         source.Reads.ShouldBe(2);
     }
 
@@ -196,5 +197,40 @@ public sealed class ProjectIndexTests
 
         release.Set();
         (await refresh).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AStaleListIsReturnedAtOnceAndRefreshedInTheBackground()
+    {
+        var entered = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var reads = 0;
+        var source = new FakeSource("slow disk", _ =>
+        {
+            if (Interlocked.Increment(ref reads) == 1)
+                return [P("VS Code", @"C:\a\old", 1)];
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+            return [P("VS Code", @"C:\a\new", 1)];
+        });
+        var index = Index(source);
+        index.Search("").Single().Name.ShouldBe("old");
+
+        _time.Advance(TimeSpan.FromSeconds(31));
+        var first = Task.Run(() => index.Search(""));
+        (await Task.WhenAny(first, Task.Delay(2000))).ShouldBe(first);
+        first.Result.Single().Name.ShouldBe("old");
+        entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+
+        // A second stale query does not start a second read.
+        index.Search("").Single().Name.ShouldBe("old");
+        source.Reads.ShouldBe(2);
+
+        release.Set();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (index.Search("").Single().Name != "new" && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        index.Search("").Single().Name.ShouldBe("new");
+        source.Reads.ShouldBe(2);
     }
 }

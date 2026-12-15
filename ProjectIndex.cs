@@ -15,6 +15,7 @@ internal sealed class ProjectIndex(IReadOnlyList<IProjectSource> sources, TimePr
     private readonly HashSet<string> _warned = [];
     private IReadOnlyList<RecentProject> _all = [];
     private DateTimeOffset _readAt = DateTimeOffset.MinValue;
+    private int _refreshing; // 1 while a background refresh is queued or running
 
     /// <summary>The projects whose name or path holds every word of <paramref name="text"/> (any case), newest first.</summary>
     public IReadOnlyList<RecentProject> Search(string text)
@@ -40,26 +41,39 @@ internal sealed class ProjectIndex(IReadOnlyList<IProjectSource> sources, TimePr
         if (time.GetUtcNow() - readAt < MaxAge)
             return list;
 
-        // Reading the sources checks that each project still exists, and a slow disk can hold that for long. It is
-        // done outside _gate, which only guards the finished list, so a query never waits on the disk when it has a
-        // list to use: while one thread reads, the others answer from the old one. Only before the first list exists
-        // is there nothing to use, and then they wait for the one build.
+        // Reading the sources checks that each project still exists, and a slow disk can hold that for long. So once
+        // a list exists, a stale one is returned at once and refreshed in the background (one read at a time). Only
+        // before the first list exists is there nothing to use, and then queries wait for the one build.
         if (readAt != DateTimeOffset.MinValue)
         {
-            if (!Monitor.TryEnter(_build))
-                return list;
+            RefreshInBackground();
+            return list;
+        }
+        lock (_build)
+            return Rebuild();
+    }
+
+    private void RefreshInBackground()
+    {
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0)
+            return;
+        _ = Task.Run(() =>
+        {
             try
             {
-                return Rebuild();
+                lock (_build)
+                    Rebuild();
+            }
+            catch (Exception ex)
+            {
+                lock (_build)
+                    WarnOnce($"Could not refresh the project list: {ex.GetType().Name}");
             }
             finally
             {
-                Monitor.Exit(_build);
+                Volatile.Write(ref _refreshing, 0);
             }
-        }
-
-        lock (_build)
-            return Rebuild();
+        });
     }
 
     private (IReadOnlyList<RecentProject> List, DateTimeOffset ReadAt) Snapshot()
