@@ -181,4 +181,32 @@ public sealed class RecentProjectsPluginTests : IDisposable
 
         Wire(row).Where(x => x.Shortcut is not null).ShouldAllBe(x => x.Shortcut!.StartsWith("Alt+"));
     }
+
+    [Fact]
+    public async Task StartingTheWarmUpReturnsAtOnceAndReadsTheSourcesOnce()
+    {
+        var gate = new ManualResetEventSlim();
+        var source = new Counting(gate);
+        var plugin = new RecentProjectsPlugin(new ProjectIndex([source], new FakeTimeProvider(Now), _ => { }));
+
+        plugin.StartWarmUp();          // must not wait for the slow source
+        source.Entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        gate.Set();
+        (await Query(plugin, "")).Count.ShouldBe(1);
+        source.Reads.ShouldBe(1);
+    }
+
+    private sealed class Counting(ManualResetEventSlim gate) : IProjectSource
+    {
+        public int Reads;
+        public ManualResetEventSlim Entered { get; } = new();
+        public string Name => "counting";
+        public IReadOnlyList<RecentProject> Read(Action<string, Exception> problem)
+        {
+            Interlocked.Increment(ref Reads);
+            Entered.Set();
+            gate.Wait(TimeSpan.FromSeconds(10));
+            return [new RecentProject("VS Code", "a", @"C:\a", Now, null)];
+        }
+    }
 }

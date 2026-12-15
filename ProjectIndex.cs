@@ -27,6 +27,12 @@ internal sealed class ProjectIndex(IReadOnlyList<IProjectSource> sources, TimePr
         return matching.Take(words.Length == 0 ? EmptySearchRows : SearchRows).ToList();
     }
 
+    /// <summary>
+    /// Builds the list now (blocking), so the first search finds it ready. A search that comes while this runs waits
+    /// for the same build: the lock lets only one read happen, so the sources are read once.
+    /// </summary>
+    public void Warm() => _ = All();
+
     private IReadOnlyList<RecentProject> All()
     {
         lock (_gate)

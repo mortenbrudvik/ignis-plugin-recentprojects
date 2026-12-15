@@ -2,7 +2,7 @@
   "id": "ignis.recentprojects",
   "name": "Recent Projects",
   "description": "Open folders and solutions you used recently in VS Code, Visual Studio and JetBrains IDEs. Type 'proj'.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Morten Brudvik",
   "protocolVersion": 1,
   "minIgnisVersion": "2.2.0",

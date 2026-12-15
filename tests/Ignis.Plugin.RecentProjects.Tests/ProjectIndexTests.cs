@@ -125,4 +125,43 @@ public sealed class ProjectIndexTests
 
         _warnings.ShouldHaveSingleItem().ShouldBe("Skipped Bad editor: InvalidOperationException");
     }
+
+    [Fact]
+    public async Task WarmingReadsTheSourcesOnceAndTheFirstQueryUsesThat()
+    {
+        var source = Source(P("VS Code", @"C:\a\alpha", 1));
+        var index = Index(source);
+
+        index.Warm();
+        source.Reads.ShouldBe(1);
+
+        index.Search("").Count.ShouldBe(1);
+        source.Reads.ShouldBe(1);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task AQueryDuringTheBuildWaitsForItAndTheSourcesAreReadOnce()
+    {
+        var entered = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var source = new FakeSource("slow", _ =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+            return [P("VS Code", @"C:\a\alpha", 1)];
+        });
+        var index = Index(source);
+
+        var warm = Task.Run(index.Warm);
+        entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        var query = Task.Run(() => index.Search(""));
+        await Task.Delay(100);
+        query.IsCompleted.ShouldBeFalse();
+
+        release.Set();
+        (await query).Count.ShouldBe(1);
+        await warm;
+        source.Reads.ShouldBe(1);
+    }
 }

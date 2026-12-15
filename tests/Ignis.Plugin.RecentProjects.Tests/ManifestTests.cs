@@ -14,6 +14,7 @@ public class ManifestTests
         root.GetProperty("id").GetString().ShouldBe("ignis.recentprojects");
         root.GetProperty("name").GetString().ShouldBe("Recent Projects");
         root.GetProperty("keyword").GetString().ShouldBe("proj");
+        root.GetProperty("version").GetString().ShouldBe("1.0.1");
         root.GetProperty("protocolVersion").GetInt32().ShouldBe(1);
         root.GetProperty("minIgnisVersion").GetString().ShouldBe("2.2.0");
         root.GetProperty("author").GetString().ShouldBe("Morten Brudvik");

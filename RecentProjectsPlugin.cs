@@ -22,8 +22,25 @@ internal sealed class RecentProjectsPlugin(ProjectIndex index, PluginLog? log = 
     {
         if (log is not null)
             log.Logger = context.Logger;
+        StartWarmUp();
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Builds the index in the background as the plugin starts, so the first <c>proj</c> is answered within Ignis's
+    /// first-answer window. Start-up does not wait for it.
+    /// </summary>
+    internal void StartWarmUp() => _ = Task.Run(() =>
+    {
+        try
+        {
+            index.Warm();
+        }
+        catch (Exception ex)
+        {
+            log?.Warn("The first read of the recent lists failed: " + ex.GetType().Name);
+        }
+    });
 
     public async IAsyncEnumerable<PluginResult> QueryAsync(
         PluginQuery query, [EnumeratorCancellation] CancellationToken ct)
